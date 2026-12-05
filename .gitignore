@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.edge_profile/
+downloads/
+cases/
+*.pptx
+!examples/*.jpg
