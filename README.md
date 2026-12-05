@@ -11,6 +11,13 @@
 
 > 示例为一套 18 页作品集模板换主题后的成品（原模板骨架来自公开分享，仅作技术演示）。
 
+## v2.0 更新了什么
+
+1. 坐标不再散落在几百个槽位里，收进 **tokens**（字号阶/行距/收缩容差/图片适配）与 **页型 archetypes**——同类页只写一份默认槽位，逐页只写差异。换主题时坐标不可能被改坏。
+2. 图片按 **contain / cover / focal 焦点**落位，不再一律拉伸变形；文字排不进框会按 8% 容差**自动微缩**并打印清单。
+3. 出片后有 **`lint_deck.py` 几何体检**：出界 / 文字溢出 / 图片拉伸 / 字号地板 / 文字互压。有 error 直接 exit 1，不靠眼睛找。
+4. 本机字体索引（`scan_fonts.py` + `pick_font.py`）——选字体先量化再决定，不靠模型猜字体名。
+
 ---
 
 ## 这是什么
@@ -35,6 +42,7 @@
 |---|---|---|
 | Python 3.10+ | 全部脚本 | 必需 |
 | `python-pptx` `lxml` `pillow` `numpy` `opencv-python` | 生成与图像处理 | 必需 |
+| `fonttools` | 读字体文件、建本机字体索引 | 选字体时必需 |
 | ffmpeg | 视频抽帧 / 合成 | 必需 |
 | Microsoft PowerPoint（Windows） | 真机渲染与动效验收 | 必需（仅验收环节） |
 | `uv` / `uvx` | 拉取抖音补丁版 yt-dlp | 抖音必需 |
@@ -44,7 +52,7 @@
 安装：
 
 ```bash
-pip install python-pptx lxml pillow numpy opencv-python playwright
+pip install python-pptx lxml pillow numpy opencv-python playwright fonttools
 ```
 
 ---
@@ -78,11 +86,26 @@ python scripts/analyze_pages.py cases/我的案例/pages 1 18
 
 输出 `bbox_1_18.json`，每页每个文字块的像素框与英寸坐标。
 
-### 4. 写蓝图（这一步由 AI 做）
+### 4. 建本机字体索引（选字体不再靠猜）
 
-按 `references/blueprint_spec.md` 写 `blueprint.json`：每个 slot 的坐标、层级、字号、字数上限、图片构图约束。
+```bash
+# 首次自动扫描本机字体目录并建索引（1–3 分钟；之后按 mtime 增量，几秒）
+python scripts/scan_fonts.py --build-index
 
-### 5. 注入动效
+# 按「用途 + 气质」选字体，并给出「标题 × 正文」搭配 + 对比样张
+python scripts/pick_font.py --brief "国风 封面 浓墨书法大字" --role title --pair --specimen "诗仙李白"
+```
+
+索引把每个字体量成可比较的数：风格标签、墨量 `ink`（单字墨/框比）、字面宽高比、
+中文覆盖率 `cov`、PowerPoint 能否直接调用。**只记录字体文件名与路径，不复制字体文件**，
+所以索引是每台机器现扫现用（已 gitignore），换机器重跑一次即可。
+
+### 5. 写蓝图（这一步由 AI 做）
+
+按 `references/blueprint_spec.md` 写 `blueprint.json`（schema：`schemas/template_blueprint.schema.json`）。
+2.0 写法：顶层写 `tokens`（字号阶等），同类页抽成 `archetypes`，逐页只写 `overrides`。
+
+### 6. 注入动效
 
 ```bash
 python scripts/inject_motion.py
@@ -90,12 +113,17 @@ python scripts/inject_motion.py
 
 按语义自动给标题、卡片、图片、时间轴配动效与错峰延迟。
 
-### 6. 编译 + 验收
+### 7. 编译 + 体检 + 验收
 
 ```bash
-python scripts/build_pptx.py cases/我的案例/bp_motion.json cases/我的案例/deck.pptx
+# 编译（2.0：自动适配图片、自动微缩文字，写出 <deck>_manifest.json）
+python scripts/build_deck.py cases/我的案例/bp.json cases/我的案例/deck.pptx
+
+# 几何体检（error 退出码非 0，可挂进流水线）
+python scripts/lint_deck.py cases/我的案例/deck.pptx --json cases/我的案例/lint.json
 ```
 
+`build_pptx.py` 是 v1.0 的编译器，保留可用；新案子建议走 `build_deck.py`。
 在 Windows 上再用原版技能的 `render_verify.py` 导出 PNG / MP4 逐帧核对。
 
 ---
@@ -108,7 +136,12 @@ python scripts/build_pptx.py cases/我的案例/bp_motion.json cases/我的案�
 | `scripts/xhs_login.py` | 小红书扫码登录（一次性，登录态持久化） | `.edge_profile/.logged_in` |
 | `scripts/slice_pages.py` | 模板展示长图 → 单页 PPT（自动识别卡片边界） | `pages/01.jpg …` |
 | `scripts/analyze_pages.py` | 批量探测文字块坐标（像素 + 英寸） | `bbox_<起>_<止>.json` |
-| `scripts/build_pptx.py` | 蓝图 → 原生 pptx（支持文本/图片/矩形/圆角框） | `.pptx` |
+| `scripts/scan_fonts.py` | 扫描本机字体 → 覆盖率/墨量/标签 → 建索引 | `references/font_index.json/.md` |
+| `scripts/pick_font.py` | 按气质选字体 + 标题×正文搭配 + 样张 | 候选清单 / `_font_specimen.jpg` |
+| `scripts/build_pptx.py` | 蓝图 → 原生 pptx（v1.0 编译器，全部拉伸填框） | `.pptx` |
+| `scripts/build_deck.py` | 蓝图 2.0 → 原生 pptx（tokens/页型/图片 contain-cover/文字自动微缩） | `.pptx` + `_manifest.json` |
+| `scripts/lint_deck.py` | 出片后几何体检（出界/溢出/拉伸/字号地板/文字互压） | 终端表 + `lint.json` |
+| `scripts/deck_model.py` | 2.0 解析层（tokens 合并 / 页型展开 / 折行与裁切计算，纯计算无 pptx 依赖） | — |
 | `scripts/inject_motion.py` | 按语义批量注入动效与页间过渡 | `bp_motion.json` |
 
 ---
@@ -138,6 +171,8 @@ python scripts/build_pptx.py cases/我的案例/bp_motion.json cases/我的案�
 3. **裁切精度**：从压缩位图反推坐标，误差约 ±5–10px。源图小于 600px 宽时误差更明显。
 4. **背景无法像素级还原**：文字压在插画上时，抹字只能靠 inpaint 猜回，会留痕。要 1:1 请直接要原始 `.pptx`。
 5. **生图**：图片槽位需要外部生图平台按 `image_spec` 的构图约束产出，本仓库不含生图能力。
+6. **lint 只算几何**：能抓溢出、重叠、拉伸、越界、字号过小，抓不了"标题压字难不难看""印章像不像手刻"。审美仍需人看渲染图。
+7. **自动微缩不避让**：单个框装不下会自动缩字（≤8%），但文字撞到隔壁块不会自动挪位，只由 lint 报 `text_overlap`，需人改文案或调框。
 
 ---
 

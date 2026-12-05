@@ -5,3 +5,9 @@ downloads/
 cases/
 *.pptx
 !examples/*.jpg
+
+# 本机字体索引（每台机器现扫，不进仓库）
+references/font_index.json
+references/font_index.md
+references/font_scan_cache.json
+references/_font_specimen.jpg

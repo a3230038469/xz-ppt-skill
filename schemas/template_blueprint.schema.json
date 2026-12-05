@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PPT Template Cloner Locked-Slot Blueprint v2.0",
+  "type": "object",
+  "required": ["canvas", "font_policy"],
+  "anyOf": [
+    { "required": ["slides"] },
+    { "required": ["archetypes", "slides"] }
+  ],
+  "properties": {
+    "version": { "type": "string", "default": "2.0" },
+    "template_id": { "type": "string" },
+    "template_name": { "type": "string" },
+    "source_type": { "type": "string", "enum": ["video", "static_images"] },
+    "canvas": {
+      "type": "object",
+      "required": ["width_in", "height_in"],
+      "properties": {
+        "width_in": { "type": "number", "default": 13.333 },
+        "height_in": { "type": "number", "default": 7.5 },
+        "aspect_ratio": { "type": "string", "enum": ["16:9", "4:3", "9:16"] }
+      }
+    },
+    "font_policy": {
+      "type": "object",
+      "required": ["heading_font", "body_font"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["portable_free_commercial", "local_gdi_active"] },
+        "heading_font": { "type": "string" },
+        "body_font": { "type": "string" },
+        "auto_shrink_pct": { "type": "number", "default": 8 }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "description": "设计令牌。槽位可只写 role 不写字号，字号由 type_scale 取。",
+      "properties": {
+        "version": { "type": "string" },
+        "type_scale": {
+          "type": "object",
+          "properties": {
+            "hero": { "type": "number" },
+            "title": { "type": "number" },
+            "subhead": { "type": "number" },
+            "body": { "type": "number" },
+            "caption": { "type": "number" },
+            "numeral": { "type": "number" }
+          }
+        },
+        "shrink_tolerance": { "type": "number", "default": 0.08, "minimum": 0, "maximum": 0.3 },
+        "line_spacing": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "number", "default": 1.15 },
+            "body": { "type": "number", "default": 1.45 }
+          }
+        },
+        "image_fit_default": { "type": "string", "enum": ["contain", "cover", "stretch"], "default": "cover" },
+        "floor_pt": { "type": "number", "default": 8 }
+      }
+    },
+    "theme": { "type": "object", "description": "颜色/字体等主题变量，供换主题时批量替换" },
+    "archetypes": {
+      "type": "object",
+      "description": "页型：同类页只写一份默认槽位，逐页只写差异",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["slots"],
+        "properties": {
+          "description": { "type": "string" },
+          "transition": { "$ref": "#/$defs/transition" },
+          "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } }
+        }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["slide_id"],
+        "properties": {
+          "slide_id": { "type": "string" },
+          "role": { "type": "string" },
+          "archetype": { "type": "string", "description": "引用 archetypes 的键名" },
+          "overrides": {
+            "type": "object",
+            "description": "slot_id → 浅合并补丁；{_remove:true} 删除继承槽位；某键写 null 删该键",
+            "additionalProperties": { "type": "object" }
+          },
+          "slots": {
+            "type": "array",
+            "description": "1.0 写法：直接给全部槽位（与 archetype 二选一）",
+            "items": { "$ref": "#/$defs/slot" }
+          },
+          "transition": { "$ref": "#/$defs/transition" }
+        },
+        "anyOf": [{ "required": ["slots"] }, { "required": ["archetype"] }]
+      }
+    }
+  },
+  "$defs": {
+    "transition": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["none", "fade", "morph", "push", "wipe"] },
+        "duration_s": { "type": "number", "default": 0.75 },
+        "morph_paired_prev_id": { "type": ["string", "null"] },
+        "fallback_on_break": { "type": "string", "default": "silky_rise" }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "required": ["slot_id", "kind", "box"],
+      "properties": {
+        "slot_id": { "type": "string" },
+        "morph_anchor": { "type": ["string", "null"] },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "image", "decor_asset", "art_title_png", "rect", "round_rect"]
+        },
+        "z_index": { "type": "integer", "default": 0 },
+        "box": {
+          "type": "object",
+          "required": ["x_in", "y_in", "w_in", "h_in"],
+          "properties": {
+            "x_in": { "type": "number" },
+            "y_in": { "type": "number" },
+            "w_in": { "type": "number" },
+            "h_in": { "type": "number" }
+          }
+        },
+        "fill_hex": { "type": "string" },
+        "line_hex": { "type": "string" },
+        "line_pt": { "type": "number" },
+        "radius": { "type": "number", "description": "round_rect 圆角比例 0–1" },
+        "text_spec": {
+          "type": "object",
+          "properties": {
+            "content": { "type": "string" },
+            "role": {
+              "type": "string",
+              "enum": ["hero", "title", "subhead", "body", "caption", "numeral"],
+              "description": "语义角色，字号从 tokens.type_scale 取"
+            },
+            "font_role": { "type": "string", "enum": ["heading", "body"] },
+            "font_name": { "type": "string", "description": "单槽字体覆盖（先用 pick_font.py 查过）" },
+            "font_size_pt": { "type": "number" },
+            "max_chars": { "type": "integer", "minimum": 1 },
+            "max_lines": { "type": "integer", "minimum": 1 },
+            "color_hex": { "type": "string" },
+            "align": { "type": "string", "enum": ["left", "center", "right"] },
+            "valign": { "type": "string", "enum": ["top", "middle", "bottom"] },
+            "bold": { "type": "boolean" },
+            "italic": { "type": "boolean" }
+          }
+        },
+        "image_spec": {
+          "type": "object",
+          "properties": {
+            "file_path": { "type": ["string", "null"] },
+            "fit": {
+              "type": "string",
+              "enum": ["contain", "cover", "stretch"],
+              "description": "缺省：照片 cover，art_title_png/decor_asset stretch"
+            },
+            "focal": {
+              "type": "array",
+              "items": { "type": "number", "minimum": 0, "maximum": 1 },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "cover 裁切焦点 [fx,fy]，0.5/0.5 为居中"
+            },
+            "subject_zone": { "type": "string" },
+            "copy_space_zone": { "type": "string" },
+            "copy_space_min_pct": { "type": "number", "default": 35 },
+            "tone_brightness": { "type": "string", "enum": ["dark", "mid", "light"] },
+            "prompt_template": { "type": "string" }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "properties": {
+            "preset": {
+              "type": "string",
+              "enum": ["none", "silky_rise", "silky_glide", "fade_in", "wipe", "scale_in", "pop_in"]
+            },
+            "duration_s": { "type": "number", "default": 0.45 },
+            "delay_ms": { "type": "integer", "default": 0 },
+            "decel": { "type": "number", "default": 0.85 }
+          }
+        }
+      }
+    }
+  }
+}
