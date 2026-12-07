@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PPT Template Cloner Locked-Slot Blueprint v2.0",
+  "title": "PPT Template Cloner Locked-Slot Blueprint v2.2",
   "type": "object",
   "required": ["canvas", "font_policy"],
   "anyOf": [
@@ -8,7 +8,7 @@
     { "required": ["archetypes", "slides"] }
   ],
   "properties": {
-    "version": { "type": "string", "default": "2.0" },
+    "version": { "type": "string", "default": "2.2" },
     "template_id": { "type": "string" },
     "template_name": { "type": "string" },
     "source_type": { "type": "string", "enum": ["video", "static_images"] },
@@ -28,14 +28,20 @@
         "mode": { "type": "string", "enum": ["portable_free_commercial", "local_gdi_active"] },
         "heading_font": { "type": "string" },
         "body_font": { "type": "string" },
-        "auto_shrink_pct": { "type": "number", "default": 8 }
+        "auto_shrink_pct": {
+          "type": "number",
+          "default": 8,
+          "minimum": 0,
+          "maximum": 30,
+          "description": "当 tokens.shrink_tolerance 未显式指定时生效（百分比，如 8 等价 0.08）"
+        }
       }
     },
     "tokens": {
       "type": "object",
       "description": "设计令牌。槽位可只写 role 不写字号，字号由 type_scale 取。",
       "properties": {
-        "version": { "type": "string" },
+        "version": { "type": "string", "default": "2.2" },
         "type_scale": {
           "type": "object",
           "properties": {
@@ -47,7 +53,13 @@
             "numeral": { "type": "number" }
           }
         },
-        "shrink_tolerance": { "type": "number", "default": 0.08, "minimum": 0, "maximum": 0.3 },
+        "shrink_tolerance": {
+          "type": "number",
+          "default": 0.08,
+          "minimum": 0,
+          "maximum": 0.3,
+          "description": "横/竖排统一微缩上限（优先级高于 font_policy.auto_shrink_pct）"
+        },
         "line_spacing": {
           "type": "object",
           "properties": {
@@ -55,19 +67,33 @@
             "body": { "type": "number", "default": 1.45 }
           }
         },
+        "vertical_char_step": {
+          "type": "number",
+          "default": 1.06,
+          "description": "竖排单字纵向步进系数（相对字号，独立于横排行距）"
+        },
+        "vertical_col_spacing": {
+          "type": "number",
+          "default": 1.25,
+          "description": "竖排多列横向列距系数（相对字号）"
+        },
         "image_fit_default": { "type": "string", "enum": ["contain", "cover", "stretch"], "default": "cover" },
-        "floor_pt": { "type": "number", "default": 8 }
+        "downsample_dpi": { "type": "number", "default": 250, "minimum": 72 },
+        "floor_pt": { "type": "number", "default": 8 },
+        "canvas_tolerance_in": { "type": "number", "default": 0.05 }
       }
     },
-    "theme": { "type": "object", "description": "颜色/字体等主题变量，供换主题时批量替换" },
+    "theme": { "type": "object", "description": "配色/主题元信息（供换主题脚手架与文档记录）" },
     "archetypes": {
       "type": "object",
-      "description": "页型：同类页只写一份默认槽位，逐页只写差异",
+      "description": "页型：同类页只写一份默认槽位，逐页只写 overrides 差异",
       "additionalProperties": {
         "type": "object",
         "required": ["slots"],
         "properties": {
           "description": { "type": "string" },
+          "role": { "type": "string", "description": "页型默认语义角色，如 cover / chapter / content / closing" },
+          "design_intent": { "$ref": "#/$defs/design_intent" },
           "transition": { "$ref": "#/$defs/transition" },
           "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } }
         }
@@ -83,14 +109,15 @@
           "slide_id": { "type": "string" },
           "role": { "type": "string" },
           "archetype": { "type": "string", "description": "引用 archetypes 的键名" },
+          "design_intent": { "$ref": "#/$defs/design_intent" },
           "overrides": {
             "type": "object",
-            "description": "slot_id → 浅合并补丁；{_remove:true} 删除继承槽位；某键写 null 删该键",
+            "description": "slot_id → 递归深合并（_deep_merge）补丁；{_remove:true} 删除继承槽位；某键写 null 删除该键",
             "additionalProperties": { "type": "object" }
           },
           "slots": {
             "type": "array",
-            "description": "1.0 写法：直接给全部槽位（与 archetype 二选一）",
+            "description": "1.0 写法或附加槽位（可与 archetype 并存，亦可单独使用）",
             "items": { "$ref": "#/$defs/slot" }
           },
           "transition": { "$ref": "#/$defs/transition" }
@@ -100,41 +127,147 @@
     }
   },
   "$defs": {
+    "design_intent": {
+      "type": "object",
+      "description": "原作设计意图豁免声明（防止 lint / visual_audit 误杀刻意出血、极简留白、丰富油画或叠放）",
+      "properties": {
+        "intentional_bleed": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "array", "items": { "type": "string", "enum": ["top", "bottom", "left", "right"] } }
+          ]
+        },
+        "intentional_whitespace": { "type": "boolean", "default": false },
+        "intentional_rich_artwork": { "type": "boolean", "default": false },
+        "intentional_overlap": { "type": "boolean", "default": false }
+      }
+    },
     "transition": {
       "type": "object",
       "required": ["type"],
       "properties": {
-        "type": { "type": "string", "enum": ["none", "fade", "morph", "push", "wipe"] },
-        "duration_s": { "type": "number", "default": 0.75 },
+        "type": { "type": "string", "enum": ["none", "fade", "morph", "push", "wipe", "cut"] },
+        "duration_s": { "type": "number", "default": 0.5 },
+        "direction": { "type": "string", "enum": ["l", "r", "u", "d"], "default": "r" },
+        "morph_option": { "type": "string", "enum": ["byObject", "byWord", "byChar"], "default": "byObject" },
         "morph_paired_prev_id": { "type": ["string", "null"] },
         "fallback_on_break": { "type": "string", "default": "silky_rise" }
       }
+    },
+    "anchor": {
+      "type": "object",
+      "required": ["target"],
+      "description": "基于单/多目标槽位估算着墨矩形（ink_box）的相对定位与比例尺寸绑定；由 deck_model.resolve_slides() 展开",
+      "properties": {
+        "target": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ],
+          "description": "同页目标槽位 slot_id（或组合外接框的 slot_id 列表）"
+        },
+        "side": { "type": "string", "enum": ["right", "left", "top", "bottom", "overlay", "center_on"], "default": "right" },
+        "align": {
+          "type": "string",
+          "enum": ["top", "center", "middle", "bottom", "left", "right"],
+          "description": "side=left/right 时用 top/center/bottom；side=top/bottom 时用 left/center/right"
+        },
+        "match_height": {
+          "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 0.1 }],
+          "description": "自动同步目标高度（true 等价 1.0，数字表示比例系数）"
+        },
+        "match_width": {
+          "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 0.1 }],
+          "description": "自动同步目标宽度（true 等价 1.0，数字表示比例系数）"
+        },
+        "min_h_in": { "type": "number", "minimum": 0 },
+        "max_h_in": { "type": "number", "minimum": 0 },
+        "min_w_in": { "type": "number", "minimum": 0 },
+        "max_w_in": { "type": "number", "minimum": 0 },
+        "gap_in": { "type": "number", "default": 0.12 },
+        "dx_in": { "type": "number", "default": 0 },
+        "dy_in": { "type": "number", "default": 0 },
+        "clamp": { "type": "boolean", "default": true, "description": "是否钳制在画布内（allow_bleed=true 时自动跳过）" }
+      }
+    },
+    "shadow": {
+      "oneOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "properties": {
+            "blur_pt": { "type": "number", "default": 6.0, "minimum": 0 },
+            "dist_pt": { "type": "number", "default": 2.5, "minimum": 0 },
+            "dir_deg": { "type": "number", "default": 45.0 },
+            "color_hex": { "type": "string", "default": "#000000" },
+            "opacity": { "type": "number", "default": 0.22, "minimum": 0, "maximum": 1 }
+          }
+        }
+      ]
     },
     "slot": {
       "type": "object",
       "required": ["slot_id", "kind", "box"],
       "properties": {
         "slot_id": { "type": "string" },
-        "morph_anchor": { "type": ["string", "null"] },
+        "morph_anchor": { "type": ["string", "null"], "description": "Morph 同名锚点，编译时自动补齐 !! 前缀" },
+        "morph_stage": { "type": "boolean", "default": false, "description": "Morph 离屏预备元素，豁免画布越界检查" },
         "kind": {
           "type": "string",
-          "enum": ["text", "image", "decor_asset", "art_title_png", "rect", "round_rect"]
+          "enum": ["text", "image", "decor_asset", "art_title_png", "rect", "round_rect", "oval", "line", "polygon", "custom_shape"]
+        },
+        "points_in": {
+          "type": "array",
+          "description": "kind='polygon' 时的绝对英寸顶点列表 [[x0,y0], [x1,y1], ...]",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number" }
+          }
+        },
+        "shape_preset": {
+          "type": "string",
+          "enum": ["quatrefoil", "arch", "octagon", "diamond", "pill", "cloud_top"],
+          "description": "kind='custom_shape' 时的原生矢量异形母题预设（支持纯色或 image_spec 图片填充及 Morph 变形）"
         },
         "z_index": { "type": "integer", "default": 0 },
         "box": {
           "type": "object",
-          "required": ["x_in", "y_in", "w_in", "h_in"],
+          "required": ["w_in", "h_in"],
           "properties": {
-            "x_in": { "type": "number" },
-            "y_in": { "type": "number" },
+            "x_in": { "type": "number", "default": 0, "description": "使用 anchor 相对定位时可省略或作为兜底" },
+            "y_in": { "type": "number", "default": 0, "description": "使用 anchor 相对定位时可省略或作为兜底" },
             "w_in": { "type": "number" },
             "h_in": { "type": "number" }
           }
         },
-        "fill_hex": { "type": "string" },
-        "line_hex": { "type": "string" },
-        "line_pt": { "type": "number" },
-        "radius": { "type": "number", "description": "round_rect 圆角比例 0–1" },
+        "anchor": { "$ref": "#/$defs/anchor" },
+        "host": { "type": ["string", "null"], "description": "印章等附属件绑定的宿主 slot_id，或 '@page' 表示钤于版面角落" },
+        "allow_bleed": { "type": "boolean", "default": false, "description": "允许出血越界（仍需 ≥50% 面积在画布内）" },
+        "allow_overlap": { "type": "boolean", "default": false, "description": "设计意图刻意叠放，豁免互压/穿线/印章覆盖告警" },
+        "rotation": { "type": "number", "description": "顺时针旋转角度（度）" },
+        "shadow": { "$ref": "#/$defs/shadow" },
+        "fill_hex": { "type": ["string", "null"], "description": "null 表示显式无填充（纯线框）" },
+        "fill_opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "填充透明度（写入 a:srgbClr/a:alpha）" },
+        "line_hex": { "type": ["string", "null"] },
+        "line_pt": { "type": "number", "minimum": 0 },
+        "line_opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "line_dash": {
+          "type": "string",
+          "enum": ["solid", "dash", "dot", "sys_dot", "dash_dot", "long_dash", "sys_dash"]
+        },
+        "orientation": {
+          "type": "string",
+          "enum": ["horizontal", "vertical", "diag_down", "diag_up"],
+          "description": "仅 kind='line' 时生效；缺省按 box 宽高自动判断水平/垂直"
+        },
+        "x1_in": { "type": "number" },
+        "y1_in": { "type": "number" },
+        "x2_in": { "type": "number" },
+        "y2_in": { "type": "number" },
+        "radius": { "type": "number", "minimum": 0, "maximum": 1, "description": "round_rect 圆角比例 0–1（0 为直角）" },
         "text_spec": {
           "type": "object",
           "properties": {
@@ -145,8 +278,17 @@
               "description": "语义角色，字号从 tokens.type_scale 取"
             },
             "font_role": { "type": "string", "enum": ["heading", "body"] },
-            "font_name": { "type": "string", "description": "单槽字体覆盖（先用 pick_font.py 查过）" },
+            "font_name": { "type": "string", "description": "单槽字体覆盖（须先经 pick_font.py / font_index 校验）" },
             "font_size_pt": { "type": "number" },
+            "line_spacing": { "type": "number", "minimum": 0.8, "maximum": 3.0, "description": "行距倍数（竖排时作用于列间横向步进）" },
+            "single_line": { "type": "boolean", "description": "显式声明单行（word_wrap=False）或允许折行（False），优先于 max_lines==1" },
+            "vertical": {
+              "oneOf": [
+                { "type": "boolean" },
+                { "type": "string", "enum": ["eaVert", "stacked"] }
+              ],
+              "description": "竖排模式：true/'eaVert'（东亚古籍竖排，拉丁字母旋 90°）；'stacked'（wordArtVert，拉丁字母正立叠排）"
+            },
             "max_chars": { "type": "integer", "minimum": 1 },
             "max_lines": { "type": "integer", "minimum": 1 },
             "color_hex": { "type": "string" },
@@ -172,10 +314,27 @@
               "maxItems": 2,
               "description": "cover 裁切焦点 [fx,fy]，0.5/0.5 为居中"
             },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "图片整体透明度（写入合法 OOXML a:blip/a:alphaModFix）"
+            },
+            "downsample_dpi": {
+              "type": "number",
+              "minimum": 72,
+              "description": "嵌入前智能降采样目标 DPI，缺省取 tokens.downsample_dpi（250）"
+            },
             "subject_zone": { "type": "string" },
             "copy_space_zone": { "type": "string" },
             "copy_space_min_pct": { "type": "number", "default": 35 },
             "tone_brightness": { "type": "string", "enum": ["dark", "mid", "light"] },
+            "flow_direction": { "type": "string", "description": "构图动势与视线流动方向（如 '上部满幅、左缘下垂至78%、右下斜向留白'）" },
+            "edge_treatment": {
+              "type": "string",
+              "enum": ["organic_diagonal_fade", "vector_polygon_cut", "quatrefoil_window", "hard_frame", "full_bleed"],
+              "description": "画面边界处理方式，禁止用锯齿撕纸替代几何折面或用水平一刀切替代斜向垂落"
+            },
             "prompt_template": { "type": "string" }
           }
         },
@@ -188,7 +347,15 @@
             },
             "duration_s": { "type": "number", "default": 0.45 },
             "delay_ms": { "type": "integer", "default": 0 },
-            "decel": { "type": "number", "default": 0.85 }
+            "decel": { "type": "number", "default": 0.85 },
+            "dx_pct": { "type": "number", "default": 0.05 },
+            "dy_pct": { "type": "number", "default": 0.05 },
+            "direction": {
+              "type": "string",
+              "enum": ["from_left", "from_right", "from_top", "from_bottom", "to_right", "to_left", "to_top", "to_bottom"]
+            },
+            "start_ratio": { "type": "number", "default": 0.85 },
+            "bounce": { "type": "number", "default": 0.35 }
           }
         }
       }

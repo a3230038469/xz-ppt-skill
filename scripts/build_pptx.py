@@ -28,17 +28,29 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 def _locate_engine() -> Path | None:
-    """依次查找 pptx_motion_engine.py 所在目录：同目录 → 环境变量 → 原版技能默认路径。"""
-    cands: list[Path] = [Path(__file__).resolve().parent]
+    """依次查找 pptx_motion_engine.py 所在目录：同目录 → 环境变量 → 上级目录/用户目录技能路径。"""
+    here = Path(__file__).resolve().parent
+    cands: list[Path] = [here]
     env = os.environ.get("PPT_ENGINE_DIR")
     if env:
-        cands.append(Path(env))
-    cands.append(Path(__file__).resolve().parents[2] / ".workbuddy" / "skills"
-                 / "ppt-template-cloner" / "scripts")
+        for raw in env.split(os.pathsep):
+            raw = raw.strip()
+            if not raw:
+                continue
+            p = Path(raw)
+            cands.append(p.parent if p.is_file() else p)
+    for anc in list(here.parents)[:4]:
+        cands.append(anc / ".workbuddy" / "skills" / "ppt-template-cloner" / "scripts")
+    cands.append(Path.home() / ".workbuddy" / "skills" / "ppt-template-cloner" / "scripts")
+    seen: set[Path] = set()
     for c in cands:
         try:
-            if (c / "pptx_motion_engine.py").exists():
-                return c
+            rc = c.resolve()
+            if rc in seen:
+                continue
+            seen.add(rc)
+            if (rc / "pptx_motion_engine.py").is_file():
+                return rc
         except Exception:  # noqa: BLE001
             continue
     return None
@@ -50,6 +62,7 @@ if _ENGINE_DIR and str(_ENGINE_DIR) not in sys.path:
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ALIGN = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
 ANCHOR = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}
@@ -117,7 +130,7 @@ def build(bp_path: Path, out_path: Path) -> None:
 
             elif kind == "round_rect":
                 shp = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
-                adj = slot.get("radius") or 0.5
+                adj = slot.get("radius") if slot.get("radius") is not None else 0.5
                 try:
                     shp.adjustments[0] = float(adj)
                 except Exception:  # noqa: BLE001
@@ -172,16 +185,21 @@ def build(bp_path: Path, out_path: Path) -> None:
                         # 中英双节点，避免换机器回退成宋体/微软雅黑
                         from pptx.oxml.ns import qn
                         rpr = run._r.get_or_add_rPr()
-                        ea = rpr.find(qn("a:ea"))
-                        if ea is None:
-                            ea = rpr.makeelement(qn("a:ea"), {})
-                            rpr.append(ea)
-                        ea.set("typeface", f.name)
+                        for tag in ("a:latin", "a:ea", "a:cs"):
+                            el = rpr.find(qn(tag))
+                            if el is None:
+                                el = rpr.makeelement(qn(tag), {})
+                                rpr.append(el)
+                            el.set("typeface", f.name)
                     except Exception:  # noqa: BLE001
                         pass
 
             if shp is not None:
                 shape_map[slot["slot_id"]] = shp
+                try:
+                    shp.name = str(slot["slot_id"])
+                except Exception:  # noqa: BLE001
+                    pass
 
         # ---- 元素动效
         choreo = [(sl, shape_map.get(sl["slot_id"])) for sl in s.get("slots", [])
@@ -196,12 +214,25 @@ def build(bp_path: Path, out_path: Path) -> None:
                     dur = float(mo.get("duration_s", 0.5))
                     dly = int(mo.get("delay_ms", 0))
                     dec = float(mo.get("decel", 0.85))
+                    trig = str(mo.get("trigger", "with_previous"))
                     if preset == "silky_rise":
-                        ch.silky_rise(sp, duration_s=dur, delay_ms=dly, decel=dec)
+                        ch.silky_rise(sp, dy_pct=float(mo.get("dy_pct", 0.05)),
+                                      duration_s=dur, delay_ms=dly, decel=dec, trigger=trig)
+                    elif preset == "silky_glide":
+                        ch.silky_glide(sp, dx_pct=float(mo.get("dx_pct", 0.05)),
+                                       dy_pct=float(mo.get("dy_pct", 0.0)),
+                                       duration_s=dur, delay_ms=dly, decel=dec, trigger=trig)
                     elif preset == "fade_in":
-                        ch.fade_in(sp, duration_s=dur, delay_ms=dly)
+                        ch.fade_in(sp, duration_s=dur, delay_ms=dly, trigger=trig)
                     elif preset == "scale_in":
-                        ch.scale_in(sp, duration_s=dur, delay_ms=dly, decel=dec)
+                        ch.scale_in(sp, start_ratio=float(mo.get("start_ratio", 0.85)),
+                                    duration_s=dur, delay_ms=dly, decel=dec, trigger=trig)
+                    elif preset == "wipe":
+                        ch.wipe(sp, direction=str(mo.get("direction", "from_left")),
+                                duration_s=dur, delay_ms=dly, decel=dec, trigger=trig)
+                    elif preset == "pop_in":
+                        ch.pop_in(sp, duration_s=dur, delay_ms=dly,
+                                  bounce=float(mo.get("bounce", 0.35)), trigger=trig)
                 ch.apply()
             except ImportError:
                 if not _MISSING_ENGINE_WARNED[0]:
@@ -212,14 +243,26 @@ def build(bp_path: Path, out_path: Path) -> None:
 
         # ---- 页间过渡
         tr = s.get("transition") or {}
-        if tr.get("type", "fade") != "none":
+        tr_type = tr.get("type", "fade")
+        if tr_type != "none":
             try:
-                from pptx_motion_engine import set_transition
-                set_transition(slide, kind=tr.get("type", "fade"),
-                               duration_s=float(tr.get("duration_s", 0.5)))
+                if tr_type == "morph":
+                    from pptx_motion_engine import enable_morph
+                    enable_morph(slide, duration_s=float(tr.get("duration_s", 0.85)),
+                                 option=str(tr.get("option", "byObject")))
+                else:
+                    from pptx_motion_engine import set_transition
+                    set_transition(slide, kind=tr_type,
+                                   duration_s=float(tr.get("duration_s", 0.5)),
+                                   direction=str(tr.get("direction", "r")))
+            except ImportError:
+                if not _MISSING_ENGINE_WARNED[0]:
+                    print("  提示：未找到 pptx_motion_engine.py，动效/过渡已跳过（设置 PPT_ENGINE_DIR 可启用）")
+                    _MISSING_ENGINE_WARNED[0] = True
             except Exception as e:  # noqa: BLE001
-                print(f"  ⚠ 过渡失败: {type(e).__name__}")
+                print(f"  ⚠ 过渡失败 {s.get('slide_id')}: {type(e).__name__}: {e}")
 
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_path))
     print(f"✓ 已生成 {out_path}  共 {len(bp.get('slides', []))} 页")
 

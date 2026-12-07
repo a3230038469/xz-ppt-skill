@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,7 +32,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HERE.parent.parent
+WORKSPACE = HERE.parent
 DL_ROOT = HERE / "downloads"
 CASES_ROOT = WORKSPACE / "cases"
 PROFILE = HERE / ".edge_profile"
@@ -96,9 +97,10 @@ def run_douyin(url: str, outdir: Path, info_only: bool) -> tuple[bool, dict]:
     cmd.append(url)
 
     say("[抖音] 调用补丁版 yt-dlp（免 Cookie）…")
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     try:
         r = subprocess.run(cmd, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=600)
+                           encoding="utf-8", errors="replace", timeout=600, env=env)
     except subprocess.TimeoutExpired:
         return False, {"error": "下载超时（>10 分钟）"}
     except FileNotFoundError:
@@ -108,8 +110,15 @@ def run_douyin(url: str, outdir: Path, info_only: bool) -> tuple[bool, dict]:
         tail = (r.stderr or r.stdout or "").strip().splitlines()
         return False, {"error": tail[-1][:250] if tail else f"exit={r.returncode}"}
 
-    paths = [ln.strip() for ln in (r.stdout or "").splitlines()
-             if ln.strip().lower().endswith((".mp4", ".webm", ".mkv", ".m4a", ".jpg", ".png"))]
+    media_exts = (".mp4", ".webm", ".mkv", ".m4a", ".jpg", ".png")
+    paths = [ln.strip().strip('"') for ln in (r.stdout or "").splitlines()
+             if ln.strip().strip('"').lower().endswith(media_exts)]
+    if not info_only:
+        existing = [p for p in paths if Path(p).exists()]
+        if not existing:
+            existing = [str(p) for p in sorted(outdir.iterdir())
+                        if p.is_file() and p.suffix.lower() in media_exts]
+        paths = existing
     meta_file = next(iter(outdir.glob("*.info.json")), None)
     meta = {}
     if meta_file:
@@ -315,19 +324,28 @@ def main() -> int:
 
     # PPT 技能目录整形
     if args.case:
+        outdir.mkdir(parents=True, exist_ok=True)
         if platform == "douyin":
             for f in files:
-                if f.suffix.lower() == ".mp4":
-                    shutil.copy2(f, outdir / "source_video.mp4")
-                    say(f"  → {outdir / 'source_video.mp4'}")
+                if f.exists() and f.suffix.lower() == ".mp4":
+                    target = outdir / "source_video.mp4"
+                    if f.resolve() != target.resolve():
+                        shutil.copy2(f, target)
+                    say(f"  → {target}")
                     break
         else:
             pagedir = outdir / "02_pages"
-            pagedir.mkdir(exist_ok=True)
+            pagedir.mkdir(parents=True, exist_ok=True)
+            copied = 0
             for i, f in enumerate(sorted(files), 1):
-                shutil.copy2(f, pagedir / f"{i:02d}{f.suffix.lower()}")
-            if files:
-                say(f"  → {len(files)} 张图 → {pagedir}")
+                if not f.exists():
+                    continue
+                target = pagedir / f"{i:02d}{f.suffix.lower()}"
+                if f.resolve() != target.resolve():
+                    shutil.copy2(f, target)
+                copied += 1
+            if copied:
+                say(f"  → {copied} 张图 → {pagedir}")
 
     say("\n" + "=" * 50)
     say(f"平台   : {platform}")
